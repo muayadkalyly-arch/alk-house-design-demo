@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مصمم المنازل الذكي - 2D / 3D / 360°</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, sans-serif; }
+    body { background: #0f172a; color: #f1f5f9; display: flex; flex-direction: column; min-height: 100vh; }
+    header { background: #1e293b; padding: 15px 25px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { font-size: 1.3rem; color: #38bdf8; }
+    .container { display: grid; grid-template-columns: 320px 1fr; gap: 15px; padding: 15px; flex: 1; }
+    @media (max-width: 900px) { .container { grid-template-columns: 1fr; } }
+    .panel { background: #1e293b; border-radius: 12px; padding: 18px; border: 1px solid #334155; }
+    .panel h2 { font-size: 1.05rem; margin-bottom: 15px; color: #e2e8f0; border-bottom: 1px solid #334155; padding-bottom: 8px; }
+    label { display: block; font-size: 0.9rem; margin-bottom: 5px; color: #94a3b8; }
+    input, select { width: 100%; padding: 9px; margin-bottom: 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 0.95rem; }
+    button { width: 100%; padding: 11px; border: none; border-radius: 8px; background: #0284c7; color: #fff; font-size: 1rem; font-weight: bold; cursor: pointer; transition: 0.2s; margin-bottom: 8px; }
+    button:hover { background: #0369a1; }
+    .btn-secondary { background: #334155; font-size: 0.9rem; }
+    .btn-secondary:hover { background: #475569; }
+    .views { display: grid; grid-template-rows: auto 1fr; gap: 15px; }
+    .tabs { display: flex; gap: 10px; }
+    .tab { flex: 1; padding: 10px; background: #1e293b; border: 1px solid #334155; border-radius: 8px; cursor: pointer; text-align: center; font-weight: bold; }
+    .tab.active { background: #0284c7; border-color: #38bdf8; }
+    .canvas-box { background: #0b1120; border-radius: 12px; border: 1px solid #334155; position: relative; min-height: 480px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    #plan2d { width: 100%; height: 480px; background: #ffffff; border-radius: 12px; }
+    #view3d { width: 100%; height: 480px; display: none; }
+    .hint { position: absolute; bottom: 12px; left: 12px; background: rgba(15, 23, 42, 0.8); padding: 6px 12px; border-radius: 6px; font-size: 0.8rem; color: #cbd5e1; pointer-events: none; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>مصمم المنازل الذكي (2D + 3D + 360°)</h1>
+  <span style="font-size: 0.85rem; color: #94a3b8;">يعمل مباشرة على متصفح Chrome</span>
+</header>
+
+<div class="container">
+  <div class="panel">
+    <h2>إعدادات التصميم</h2>
+    <label>عرض الأرض (متر)</label>
+    <input type="number" id="width" value="14" min="6" max="30" />
+
+    <label>طول الأرض (متر)</label>
+    <input type="number" id="length" value="12" min="6" max="30" />
+
+    <label>عدد غرف النوم</label>
+    <select id="bedrooms">
+      <option value="1">1 غرفة نوم</option>
+      <option value="2" selected>2 غرفتا نوم</option>
+      <option value="3">3 غرف نوم</option>
+      <option value="4">4 غرف نوم</option>
+    </select>
+
+    <label>ارتفاع الجدران (متر)</label>
+    <input type="number" id="wallHeight" value="3.2" step="0.1" min="2.5" max="6" />
+
+    <button onclick="generateAll()">توليد المخطط والمجسم</button>
+    <button class="btn-secondary" onclick="setCameraMode('orbit')">عرض خارجي 360°</button>
+    <button class="btn-secondary" onclick="setCameraMode('inside')">عرض داخلي 360°</button>
+
+    <div style="margin-top: 15px; font-size: 0.85rem; color: #94a3b8; line-height: 1.6;" id="stats"></div>
+  </div>
+
+  <div class="views">
+    <div class="tabs">
+      <div class="tab active" id="tab2d" onclick="switchTab('2d')">مخطط 2D هندسي</div>
+      <div class="tab" id="tab3d" onclick="switchTab('3d')">مجسم 3D وتجول 360°</div>
+    </div>
+
+    <div class="canvas-box">
+      <canvas id="plan2d"></canvas>
+      <div id="view3d"></div>
+      <div class="hint" id="hint">اسحب لتدوير الكاميرا 360° • استخدم عجلة الفأرة للتقريب</div>
+    </div>
+  </div>
+</div>
+
+<!-- مكتبة Three.js للعرض ثلاثي الأبعاد و360 درجة -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<script>
+  let rooms = [];
+  let scene, camera, renderer, controls, houseGroup;
+  let activeTab = '2d';
+
+  function generateLayoutData(W, L, bedroomsCount) {
+    const list = [];
+    const livingW = W * 0.55;
+    const livingL = L * 0.55;
+    const kitchenW = W - livingW;
+    const kitchenL = livingL * 0.6;
+    const bathL = livingL - kitchenL;
+
+    list.push({ name: 'صالة المعيشة', x: 0, z: 0, w: livingW, l: livingL, color: '#dbeafe' });
+    list.push({ name: 'مطبخ', x: livingW, z: 0, w: kitchenW, l: kitchenL, color: '#fef3c7' });
+    list.push({ name: 'حمام', x: livingW, z: kitchenL, w: kitchenW, l: bathL, color: '#e0f2fe' });
+
+    const remainingL = L - livingL;
+    const bedW = W / bedroomsCount;
+    for (let i = 0; i < bedroomsCount; i++) {
+      list.push({
+        name: `غرفة نوم ${i + 1}`,
+        x: i * bedW,
+        z: livingL,
+        w: bedW,
+        l: remainingL,
+        color: i % 2 === 0 ? '#dcfce7' : '#f3e8ff'
+      });
+    }
+    return list;
+  }
+
+  function draw2D(W, L) {
+    const canvas = document.getElementById('plan2d');
+    const rect = canvas.parentElement.getBoundingClientRect();
+    canvas.width = rect.width || 800;
+    canvas.height = 480;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const pad = 45;
+    const scale = Math.min((canvas.width - pad * 2) / W, (canvas.height - pad * 2) / L);
+    const offsetX = (canvas.width - W * scale) / 2;
+    const offsetY = (canvas.height - L * scale) / 2;
+
+    rooms.forEach(r => {
+      const rx = offsetX + r.x * scale;
+      const ry = offsetY + r.z * scale;
+      const rw = r.w * scale;
+      const rl = r.l * scale;
+
+      ctx.fillStyle = r.color;
+      ctx.fillRect(rx, ry, rw, rl);
+
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(rx, ry, rw, rl);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 14px Tahoma';
+      ctx.textAlign = 'center';
+      ctx.fillText(r.name, rx + rw / 2, ry + rl / 2 - 6);
+      ctx.font = '12px Tahoma';
+      ctx.fillStyle = '#334155';
+      ctx.fillText(`${r.w.toFixed(1)}م × ${r.l.toFixed(1)}م`, rx + rw / 2, ry + rl / 2 + 14);
+    });
+
+    ctx.fillStyle = '#0284c7';
+    ctx.font = 'bold 13px Tahoma';
+    ctx.fillText(`العرض الكلي: ${W} م`, canvas.width / 2, offsetY - 15);
+  }
+
+  function init3D() {
+    const container = document.getElementById('view3d');
+    const width = container.clientWidth || 800;
+    const height = 480;
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+
+    camera = new THREE.PerspectiveCamera(55, width / height, 0.1, 200);
+    camera.position.set(18, 16, 18);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(width, height);
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
+
+    const ambient = new THREE.AmbientLight(0xffffff, 0.65);
+    scene.add(ambient);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.75);
+    dirLight.position.set(20, 30, 15);
+    scene.add(dirLight);
+
+    houseGroup = new THREE.Group();
+    scene.add(houseGroup);
+
+    const grid = new THREE.GridHelper(50, 50, 0x334155, 0x1e293b);
+    scene.add(grid);
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  }
+
+  function build3D(W, L, H) {
+    if (!scene) init3D();
+    while (houseGroup.children.length > 0) {
+      houseGroup.remove(houseGroup.children[0]);
+    }
+
+    const wallThick = 0.2;
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
+
+    rooms.forEach(r => {
+      const floorGeo = new THREE.BoxGeometry(r.w, 0.15, r.l);
+      const floorMat = new THREE.MeshStandardMaterial({ color: r.color, roughness: 0.9 });
+      const floor = new THREE.Mesh(floorGeo, floorMat);
+      floor.position.set(r.x + r.w / 2 - W / 2, 0.075, r.z + r.l / 2 - L / 2);
+      houseGroup.add(floor);
+
+      const cx = r.x + r.w / 2 - W / 2;
+      const cz = r.z + r.l / 2 - L / 2;
+
+      const walls = [
+        { w: r.w, l: wallThick, x: cx, z: cz - r.l / 2 },
+        { w: r.w, l: wallThick, x: cx, z: cz + r.l / 2 },
+        { w: wallThick, l: r.l, x: cx - r.w / 2, z: cz },
+        { w: wallThick, l: wallThick ? r.l : 0, x: cx + r.w / 2, z: cz }
+      ];
+
+      walls.forEach(wDef => {
+        const geo = new THREE.BoxGeometry(wDef.w, H, wDef.l);
+        const mesh = new THREE.Mesh(geo, wallMat);
+        mesh.position.set(wDef.x, H / 2, wDef.z);
+        houseGroup.add(mesh);
+      });
+    });
+  }
+
+  function generateAll() {
+    const W = parseFloat(document.getElementById('width').value) || 14;
+    const L = parseFloat(document.getElementById('length').value) || 12;
+    const beds = parseInt(document.getElementById('bedrooms').value) || 2;
+    const H = parseFloat(document.getElementById('wallHeight').value) || 3.2;
+
+    rooms = generateLayoutData(W, L, beds);
+    draw2D(W, L);
+    build3D(W, L, H);
+
+    document.getElementById('stats').innerHTML =
+      `المساحة الكلية: <strong>${(W * L).toFixed(1)} م²</strong><br>` +
+      `عدد الغرف والمرافق: <strong>${rooms.length}</strong><br>` +
+      `يمكنك التبديل بين تبويب 2D و3D بالأعلى.`;
+  }
+
+  function switchTab(mode) {
+    activeTab = mode;
+    document.getElementById('tab2d').classList.toggle('active', mode === '2d');
+    document.getElementById('tab3d').classList.toggle('active', mode === '3d');
+    document.getElementById('plan2d').style.display = mode === '2d' ? 'block' : 'none';
+    document.getElementById('view3d').style.display = mode === '3d' ? 'block' : 'none';
+    document.getElementById('hint').style.display = mode === '3d' ? 'block' : 'none';
+    if (mode === '3d' && renderer) {
+      const container = document.getElementById('view3d');
+      camera.aspect = container.clientWidth / 480;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, 480);
+    }
+  }
+
+  function setCameraMode(type) {
+    switchTab('3d');
+    if (!camera || !controls) return;
+    if (type === 'orbit') {
+      camera.position.set(18, 15, 18);
+      controls.target.set(0, 1, 0);
+    } else {
+      camera.position.set(-2, 1.7, -2);
+      controls.target.set(2, 1.6, 2);
+    }
+    controls.update();
+  }
+
+  window.addEventListener('load', generateAll);
+</script>
+</body>
+</html>
